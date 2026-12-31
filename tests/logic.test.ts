@@ -927,7 +927,7 @@ describe("generated script records step failures (#37)", () => {
     assert.ok(ancient.includes('try_step "zram swap restart" sudo systemctl restart systemd-zram-setup@zram0.service'));
     // #48: zram-generator must install (Phase 5) before the drop-in
     // restart that depends on it.
-    assert.ok(/^  zram-generator \\/m.test(ancient), "zram-generator package missing from Phase 5 list");
+    assert.ok(/^  zram-generator( \\|$)/m.test(ancient), "zram-generator package missing from Phase 5 list");
     assert.ok(
       ancient.indexOf("zram swap restart") > ancient.indexOf("# Phase 5:"),
       "zram restart must run after the Phase 5 install that provides zram-generator"
