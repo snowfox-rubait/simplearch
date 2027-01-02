@@ -14,7 +14,7 @@ import {
 import { generateInstallScript } from "../src/lib/scriptEngine";
 import { isTrapFocusable, nextFocusIndex } from "../src/lib/focusTrap";
 import { compileCatalog } from "../scripts/compile-catalog.mjs";
-import { onRequestPost } from "../functions/api/script";
+import { onRequestPost, onRequestOptions } from "../functions/api/script";
 import { onRequestGet } from "../functions/s/[id]/install.sh";
 
 // Catalog content lives in the simplearch-content repo (beside this
@@ -35,6 +35,76 @@ function fakeControl(options: {
     getAttribute: (name: string) => attributes.get(name) ?? null,
   } as unknown as HTMLElement;
 }
+
+describe("script endpoint request validation", () => {
+  const url = "https://simplearch.live/api/script";
+  const origin = "https://simplearch.live";
+  const valid = JSON.stringify({ manifest: { selections: { "gpu-driver": ["gpu-intel"] } } });
+
+  function setup() {
+    const writes: string[] = [];
+    return {
+      writes,
+      env: { SIMPLEARCH_KV: {
+        put: async (key: string) => { writes.push(key); },
+        get: async () => null,
+      } },
+    };
+  }
+
+  async function rejected(body: string, status: number, headers: Record<string, string> = {}) {
+    const { env, writes } = setup();
+    const request = new Request(url, {
+      method: "POST", headers: { origin, "content-type": "application/json", ...headers }, body,
+    });
+    const response = await onRequestPost({ request, env });
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(writes, []);
+  }
+
+  it("rejects disallowed origins, content types and oversized bodies without a write", async () => {
+    await rejected(valid, 403, { origin: "https://example.invalid" });
+    await rejected(valid, 415, { "content-type": "text/plain" });
+    await rejected("x".repeat(65537), 413);
+  });
+
+  it("rejects invalid JSON and malformed or over-limit manifests without a write", async () => {
+    const invalid: unknown[] = [
+      {}, { manifest: {} }, { manifest: { selections: [] } },
+      { manifest: { selections: {} } },
+      { manifest: { selections: { category: "not-an-array" } } },
+      { manifest: { selections: { category: [42] } } },
+      { manifest: { selections: { ["x".repeat(129)]: [] } } },
+      { manifest: { selections: { category: ["x".repeat(129)] } } },
+      { manifest: { selections: { category: Array(65).fill("item") } } },
+      { manifest: { selections: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`c${i}`, []])) } },
+    ];
+    await rejected("{", 400);
+    for (const input of invalid) await rejected(JSON.stringify(input), 400);
+  });
+
+  it("reports an absent production KV binding", async () => {
+    const response = await onRequestPost({
+      request: new Request(url, { method: "POST", headers: { origin, "content-type": "application/json" }, body: valid }),
+      env: {},
+    });
+    assert.equal(response.status, 503);
+  });
+
+  it("answers allowed preflights and rejects disallowed origins", async () => {
+    const { writes } = setup();
+    const response = await onRequestOptions({ request: new Request(url, { method: "OPTIONS", headers: { origin } }) });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("access-control-allow-origin"), origin);
+    assert.equal(response.headers.get("access-control-allow-methods"), "POST, OPTIONS");
+    assert.equal(response.headers.get("access-control-allow-headers"), "Content-Type");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const denied = await onRequestOptions({ request: new Request(url, { method: "OPTIONS", headers: { origin: "https://example.invalid" } }) });
+    assert.equal(denied.status, 403);
+    assert.deepEqual(writes, []);
+  });
+});
 
 describe("script modal focus trap", () => {
   it("skips hidden and disabled controls in both Tab directions", () => {
