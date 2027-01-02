@@ -12,10 +12,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Catalog/guide content lives in simplearch-content, consumed at
       # build time from its main branch.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: snowfox-rubait/simplearch-content
           path: content
